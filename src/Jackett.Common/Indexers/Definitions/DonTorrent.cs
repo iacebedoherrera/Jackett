@@ -33,9 +33,10 @@ namespace Jackett.Common.Indexers.Definitions
         public override string Name => "DonTorrent";
         public override string Description => "DonTorrent is a SPANISH Public tracker for MOVIES / TV / GENERAL";
         // DonTorrent announces its rotating official domain on its Telegram channel.
-        public override string SiteLink { get; protected set; } = "https://dontorrent.moi/";
+        public override string SiteLink { get; protected set; } = "https://dontorrent.channel/";
         public override string[] AlternativeSiteLinks => new[]
         {
+            "https://dontorrent.channel/",
             "https://dontorrent.moi/",
             "https://tomadivx.net/",
             "https://seriesblanco.one/",
@@ -366,23 +367,28 @@ namespace Jackett.Common.Indexers.Definitions
                 var searchResultParser = new HtmlParser();
                 using var doc = await searchResultParser.ParseDocumentAsync(result.ContentString);
 
-                var rows = doc.QuerySelectorAll("div.seccion#buscador > div.card > div.card-body > p");
+                var rows = doc.QuerySelectorAll("#search-results ul.search-results > li.search-result").ToList();
 
-                if (!rows.Any() || rows.First().TextContent.Contains("Introduce alguna palabra para buscar con al menos 2 letras."))
+                if (!rows.Any())
                 {
-                    return releases; //no enough search terms
+                    // Keep supporting the older markup while DonTorrent finishes its site migration.
+                    var legacyRows = doc.QuerySelectorAll("div.seccion#buscador > div.card > div.card-body > p");
+                    if (!legacyRows.Any() || legacyRows.First().TextContent.Contains("Introduce alguna palabra para buscar con al menos 2 letras."))
+                        return releases; // no results or not enough search terms
+
+                    rows = legacyRows.Skip(2).ToList();
                 }
 
-                foreach (var row in rows.Skip(2))
+                foreach (var row in rows)
                 {
                     //href=/pelicula/6981/Saga-Spiderman
-                    var resultLink = row.QuerySelector("a[href]");
+                    var resultLink = row.QuerySelector("a.search-result-link[href]") ?? row.QuerySelector("a[href]");
                     if (resultLink == null)
                         continue;
 
                     var resultUri = new Uri(new Uri(SiteLink), resultLink.GetAttribute("href"));
                     var link = resultUri.AbsoluteUri;
-                    var title = resultLink.TextContent;
+                    var title = resultLink.TextContent.Trim();
                     var cat = GetCategory(title, link);
                     var quality = "";
 
@@ -390,7 +396,9 @@ namespace Jackett.Common.Indexers.Definitions
                     {
                         case "pelicula":
                         case "serie":
-                            quality = Regex.Replace(row.QuerySelector("p > span > span").TextContent, "([()])", "");
+                            var qualityElement = row.QuerySelector("span.search-result-format") ?? row.QuerySelector("p > span > span");
+                            if (qualityElement != null)
+                                quality = Regex.Replace(qualityElement.TextContent, "([()])", "").Trim();
                             break;
                     }
 
